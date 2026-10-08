@@ -125,6 +125,8 @@ The filtered dataset and trained checkpoints are local generated artifacts cover
 
 For sharp objects, the live path combines `runs/detect/sharp_object_detector/weights/best.pt` with YOLO-World prompts for blades, shiny blades, and sharp metal objects. On the 32-image `dataset_frames/sharp_object_detection/val` split, this ensemble matched 37 of 41 labeled knife/sword boxes at IoU 0.50, with one unmatched detection (90.2% recall, 97.4% precision). That validation set has very few small objects, so it does not establish reliable performance for tiny blades.
 
+The weapon detector now loads `runs/detect/knife_dataset_training_20261001/weights/best.pt` first. This checkpoint was fine-tuned for six epochs from the existing knife/blade detector using the prepared `dataset/guns_knives_coco` set (knife, blade, and gun boxes). On its 492-image held-out test split it reached 0.499 mAP50, compared with 0.413 for the prior checkpoint; knife recall was 0.471 and blade recall was 0.099. Blade coverage remains weak because the split contains only 16 blade images, so knife/blade detections should be treated as a cue for review rather than a guaranteed identification.
+
 ### 2. Pose Extraction Agent
 
 Uses `yolo11n-pose.pt` to extract human keypoints. Keypoints include normalized coordinates and confidence values. Pose boxes support activity classification and dashboard skeleton overlays.

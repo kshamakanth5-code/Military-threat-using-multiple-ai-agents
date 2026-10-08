@@ -90,8 +90,10 @@ class ObjectTemporalConfirmer:
                     used.add(matching_index)
                     track_id = previous[matching_index]['objectTrackId']
                     count = previous[matching_index]['confirmationFrames'] + 1
+                confirmed = count >= self.required_frames
                 track = {**candidate, 'label': label, 'objectTrackId': track_id,
-                         'confirmationFrames': count, 'confirmed': count >= self.required_frames}
+                         'confirmationFrames': count, 'confirmed': confirmed,
+                         'isCandidate': not confirmed}
                 current.append(track)
                 output.append(track)
             self._tracks[user_id] = current

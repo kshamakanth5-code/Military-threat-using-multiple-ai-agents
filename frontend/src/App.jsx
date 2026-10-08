@@ -210,8 +210,9 @@ const analyzeLiveFrame = async (video, sessionToken) => {
   }
 
   const canvas = document.createElement('canvas')
-  canvas.width = 640
-  canvas.height = 360
+  const captureScale = Math.min(1280 / video.videoWidth, 720 / video.videoHeight, 1)
+  canvas.width = Math.max(1, Math.round(video.videoWidth * captureScale))
+  canvas.height = Math.max(1, Math.round(video.videoHeight * captureScale))
   canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height)
   const activity = evaluateLiveFrame(video)
 
@@ -246,7 +247,7 @@ const analyzeLiveFrame = async (video, sessionToken) => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
       body: JSON.stringify({
-        image: canvas.toDataURL('image/jpeg', 0.7),
+        image: canvas.toDataURL('image/jpeg', 0.85),
         motionScore: motionForRequest.score,
         movingPersons: motionForRequest.movingPersons,
         movingObjects: motionForRequest.movingObjects,
@@ -271,6 +272,7 @@ const analyzeLiveFrame = async (video, sessionToken) => {
     const activityProgress = activityObserving
       ? `Analyzing movement (${Math.min(payload.activityElapsedSeconds || 0, 3).toFixed(1)}/3.0 seconds)`
       : `Human activity: ${stableActivity.replaceAll('_', ' ')}`
+    const possibleObject = (payload.objectCandidates || []).find((item) => !item.confirmed)
     const threatConfirmed = threatHistory.length >= 3
     const stableThreatLevel = highFrames >= 3
       ? 'HIGH'
@@ -282,7 +284,7 @@ const analyzeLiveFrame = async (video, sessionToken) => {
             ? 'MEDIUM'
             : 'LOW'
     video._stableThreatLevel = stableThreatLevel
-    const isAssessing = !threatConfirmed && (payload.detected || personPresent || motion.movingPersons || motion.movingObjects)
+    const isAssessing = !threatConfirmed && (payload.detected || possibleObject || personPresent || motion.movingPersons || motion.movingObjects)
     const status = isAssessing
       ? `Assessing scene (${threatHistory.length}/3 frames)`
       : payload.detected || personPresent || motion.movingPersons || motion.movingObjects
@@ -291,7 +293,7 @@ const analyzeLiveFrame = async (video, sessionToken) => {
     const strongest = payload.confidence || payload.detections?.reduce((best, detection) => Math.max(best, detection.confidence), 0) || 0
     return {
       status,
-      action: payload.detected || payload.aggressionDetected ? payload.message : activityAnalyzing ? activityProgress : stableActivity !== 'unknown' ? `Human activity: ${stableActivity}` : motion.movingPersons ? 'Person movement tracked' : motion.movingObjects ? 'Object movement tracked' : personPresent ? 'Monitoring person movement' : 'No person detected in current frame',
+      action: payload.detected || payload.aggressionDetected ? payload.message : possibleObject ? `Possible ${possibleObject.label} detected; confirming across frames` : activityAnalyzing ? activityProgress : stableActivity !== 'unknown' ? `Human activity: ${stableActivity}` : motion.movingPersons ? 'Person movement tracked' : motion.movingObjects ? 'Object movement tracked' : personPresent ? 'Monitoring person movement' : 'No person detected in current frame',
       confidence: payload.detected ? strongest : activity.confidence,
       threatLevel: isAssessing ? 'LOW' : stableThreatLevel,
       riskScore: payload.riskScore || payload.confidence || 0,
@@ -320,6 +322,7 @@ const analyzeLiveFrame = async (video, sessionToken) => {
       personCount: payload.personCount || 0,
       sharpObjects: payload.sharpObjects || [],
       sharpObjectCount: payload.sharpObjectCount || 0,
+      harmlessObjects: payload.harmlessObjects || [],
       agents: payload.agents || [],
       multimodalRisk: payload.multimodalRisk || null,
       temporalContext: payload.temporalContext || null,
@@ -1040,7 +1043,7 @@ function App() {
                     }}
                   >
                     <span className="absolute -top-6 left-0 whitespace-nowrap bg-white px-1.5 py-1 text-[10px] font-semibold text-black">
-                      {detection.isPerson ? 'Human' : (detection.isThreat || detection.isSharp) ? `Threat: ${detection.label}${detection.confirmationFrames ? ` · confirmed` : ''}` : `Object: ${detection.label || 'object'}`} {detection.confidence}%
+                      {detection.isPerson ? 'Human' : (detection.isThreat || detection.isSharp) ? detection.isCandidate && !detection.confirmed ? `Possible: ${detection.label}` : `Threat: ${detection.label}${detection.confirmed ? ' · confirmed' : ''}` : `Object: ${detection.label || 'object'}`} {detection.confidence}%
                     </span>
                   </div>
                 ))}

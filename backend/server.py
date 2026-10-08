@@ -30,7 +30,7 @@ from backend.posture_activity_agent import PostureActivityAgent
 from backend.anomaly_risk import build_anomaly_risk_report
 from backend.facial_expression import analyze_facial_expression, predict_next_actions
 from backend.multimodal_risk import build_multimodal_risk_report, build_research_summary
-from backend.object_detection import SHARP_OBJECT_CLASSES, ObjectTemporalConfirmer, associate_person, box_iou, box_overlap_smaller, normalize_dangerous_label
+from backend.object_detection import DANGEROUS_OBJECT_CLASSES, ObjectTemporalConfirmer, associate_person, box_iou, box_overlap_smaller, normalize_dangerous_label
 from backend.temporal_context import build_temporal_context, detect_interpersonal_aggression
 from backend.train_pipeline import dataset_overview, predict_image, train_model
 
@@ -48,6 +48,8 @@ ACCOUNT_DB = Path(__file__).resolve().parent / 'accounts.db'
 MODEL_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(MODEL_ROOT / '.env')
 WEAPON_MODEL_PATHS = [
+    MODEL_ROOT / 'runs' / 'detect' / 'knife_only_detector' / 'weights' / 'best.pt',
+    MODEL_ROOT / 'runs' / 'detect' / 'knife_dataset_training_20261001' / 'weights' / 'best.pt',
     MODEL_ROOT / 'runs' / 'detect' / 'knife_blade_detector' / 'weights' / 'best.pt',
     MODEL_ROOT / 'runs' / 'detect' / 'guns_knives_coco_detector' / 'weights' / 'best.pt',
     MODEL_ROOT / 'runs' / 'detect' / 'dangerous_object_detector' / 'weights' / 'best.pt',
@@ -60,13 +62,15 @@ PERSON_MODEL_PATH = MODEL_ROOT / 'yolo11n.pt'
 POSE_MODEL_PATH = MODEL_ROOT / 'yolo11n-pose.pt'
 TRAINED_SHARP_MODEL_PATH = MODEL_ROOT / 'runs' / 'detect' / 'sharp_object_detector' / 'weights' / 'best.pt'
 SHARP_MATERIAL_POLICY = 'Potentially dangerous object detections are reported after temporal confirmation.'
-SHARP_LABELS = SHARP_OBJECT_CLASSES
+SHARP_LABELS = DANGEROUS_OBJECT_CLASSES
 # Sharp-object checkpoints can confuse reflective or elongated ordinary objects
 # with blades. Use only concrete object classes and require stronger, persistent
 # detections before reporting one.
-OBJECT_DETECTION_CONFIDENCE = max(0.2, min(float(os.getenv('OBJECT_DETECTION_CONFIDENCE', '0.35')), 1.0))
-OPEN_VOCAB_SHARP_CONFIDENCE = max(0.2, min(float(os.getenv('OPEN_VOCAB_SHARP_CONFIDENCE', '0.35')), 1.0))
-OBJECT_CONFIRMATION_FRAMES = max(2, min(int(os.getenv('OBJECT_CONFIRMATION_FRAMES', '3')), 10))
+OBJECT_DETECTION_CONFIDENCE = max(0.1, min(float(os.getenv('OBJECT_DETECTION_CONFIDENCE', '0.2')), 1.0))
+OPEN_VOCAB_SHARP_CONFIDENCE = max(0.1, min(float(os.getenv('OPEN_VOCAB_SHARP_CONFIDENCE', '0.2')), 1.0))
+KNIFE_DETECTION_IMAGE_SIZE = max(640, min(int(os.getenv('KNIFE_DETECTION_IMAGE_SIZE', '960')), 1280))
+GENERAL_OBJECT_IMAGE_SIZE = max(640, min(int(os.getenv('GENERAL_OBJECT_IMAGE_SIZE', '960')), 1280))
+OBJECT_CONFIRMATION_FRAMES = max(2, min(int(os.getenv('OBJECT_CONFIRMATION_FRAMES', '2')), 10))
 OBJECT_CONFIRMER = ObjectTemporalConfirmer(OBJECT_CONFIRMATION_FRAMES)
 ACTIVITY_CLASSES = [label.lower() for label in ACTIVITIES] + ['moving']
 ACTIVITY_RECOGNIZER = TemporalActivityRecognizer()
@@ -272,6 +276,8 @@ def health():
     return {
         'status': 'ok',
         'weapon_model': any(path.exists() for path in WEAPON_MODEL_PATHS),
+        'weapon_model_loaded': weapon_model is not None,
+        'weapon_model_path': str(next((path for path in WEAPON_MODEL_PATHS if path.exists()), '')),
         'person_model': PERSON_MODEL_PATH.exists(),
         'pose_model': POSE_MODEL_PATH.exists(),
         'sharp_detector_available': (MODEL_ROOT / 'yolov8s-worldv2.pt').exists(),
@@ -280,6 +286,8 @@ def health():
         'trained_sharp_detector_available': TRAINED_SHARP_MODEL_PATH.exists(),
         'trained_sharp_detector_loaded': trained_sharp_model is not None,
         'object_detection_confidence': OBJECT_DETECTION_CONFIDENCE,
+        'knife_detector_image_size': KNIFE_DETECTION_IMAGE_SIZE,
+        'general_object_image_size': GENERAL_OBJECT_IMAGE_SIZE,
         'object_confirmation_frames': OBJECT_CONFIRMATION_FRAMES,
         'email_configured': email_configured,
     }
@@ -551,7 +559,7 @@ def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticate
     } if model is not None else set()
     recognized_weapon_model = bool(recognized_weapon_labels)
     if recognized_weapon_model:
-        result = model.predict(image, imgsz=640, conf=OBJECT_DETECTION_CONFIDENCE, device='cpu', verbose=False)[0]
+        result = model.predict(image, imgsz=KNIFE_DETECTION_IMAGE_SIZE, conf=OBJECT_DETECTION_CONFIDENCE, device='cpu', verbose=False)[0]
         for box in result.boxes:
             confidence = float(box.conf.item())
             class_id = int(box.cls.item())
@@ -559,10 +567,6 @@ def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticate
             label = model.names.get(class_id, f'class_{class_id}') if isinstance(model.names, dict) else str(class_id)
             label = normalize_dangerous_label(label)
             if label not in SHARP_LABELS:
-                continue
-            # This general weapon checkpoint scored poorly on held-out knife and
-            # blade images; the dedicated and open-vocabulary models handle them.
-            if label in {'knife', 'blade', 'scissors'}:
                 continue
             detections.append({'classId': class_id, 'label': label, 'isPerson': False, 'isObject': True, 'isSharp': True, 'isThreat': True, 'isHarmless': False, 'safetyClassification': 'threat', 'source': 'weapon_model', 'confidence': round(confidence * 100, 1), 'box': [round(float(coordinates[0]) / image_width * 100, 2), round(float(coordinates[1]) / image_height * 100, 2), round(float(coordinates[2] - coordinates[0]) / image_width * 100, 2), round(float(coordinates[3] - coordinates[1]) / image_height * 100, 2)]})
 
@@ -606,8 +610,9 @@ def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticate
             detections.append({'classId': class_id, 'label': label, 'isPerson': False, 'isObject': True, 'isSharp': True, 'isThreat': True, 'isHarmless': False, 'safetyClassification': 'threat', 'source': 'sharp_model', 'confidence': round(confidence * 100, 1), 'box': sharp_box})
 
     person_detections = []
+    harmless_detections = []
     if people_model is not None:
-        person_result = people_model.predict(image, imgsz=640, conf=0.25, device='cpu', verbose=False)[0]
+        person_result = people_model.predict(image, imgsz=GENERAL_OBJECT_IMAGE_SIZE, conf=0.2, device='cpu', verbose=False)[0]
         for box in person_result.boxes:
             confidence = float(box.conf.item())
             class_id = int(box.cls.item())
@@ -615,23 +620,22 @@ def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticate
             box_data = [round(float(coordinates[0]) / image_width * 100, 2), round(float(coordinates[1]) / image_height * 100, 2), round(float(coordinates[2] - coordinates[0]) / image_width * 100, 2), round(float(coordinates[3] - coordinates[1]) / image_height * 100, 2)]
             label = people_model.names.get(class_id, f'class_{class_id}')
             normalized_label = normalize_dangerous_label(label)
-            dangerous = class_id != 0 and normalized_label in SHARP_LABELS
-            if class_id != 0 and not dangerous:
-                continue
-            detection = {'classId': class_id, 'label': normalized_label if dangerous else label, 'isPerson': class_id == 0, 'isObject': dangerous, 'isSharp': dangerous, 'isThreat': dangerous, 'isHarmless': False, 'safetyClassification': 'person' if class_id == 0 else 'threat', 'source': 'person_model', 'confidence': round(confidence * 100, 1), 'box': box_data}
+            dangerous = normalized_label in SHARP_LABELS
+            detection = {'classId': class_id, 'label': normalized_label if dangerous else label, 'isPerson': class_id == 0, 'isObject': class_id != 0, 'isSharp': dangerous, 'isThreat': dangerous, 'isHarmless': class_id != 0 and not dangerous, 'safetyClassification': 'person' if class_id == 0 else 'threat' if dangerous else 'harmless', 'source': 'person_model', 'confidence': round(confidence * 100, 1), 'box': box_data}
             if class_id == 0:
                 person_detections.append(detection)
             elif dangerous:
                 detections.append(detection)
+            else:
+                harmless_detections.append(detection)
 
     person_detections = deduplicate_person_detections(person_detections)
 
     confidence_by_source = {
         'sharp_model': OPEN_VOCAB_SHARP_CONFIDENCE,
-        # Normal footage produced knife guesses up to 0.65 from this checkpoint.
-        # Require a strong standalone score or agreement with the open-vocabulary
-        # detector before accepting a lower-confidence local-model prediction.
-        'trained_sharp_model': 0.70,
+        # The dedicated model has useful recall below 0.70; two-frame temporal
+        # confirmation filters isolated low-confidence guesses.
+        'trained_sharp_model': 0.30,
     }
     source_priority = {'trained_sharp_model': 0, 'sharp_model': 1, 'weapon_model': 2, 'person_model': 3}
     sharp_candidates = []
@@ -666,8 +670,7 @@ def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticate
     sharp_detections = [item for item in object_tracks if item['confirmed']]
     # Candidate boxes are not detections yet. Keep them in objectCandidates
     # for transparency, but only draw/report sharp objects after confirmation.
-    harmless_detections = []
-    all_detections = person_detections + harmless_detections + sharp_detections
+    all_detections = person_detections + harmless_detections + object_tracks
     detected = bool(sharp_detections)
     scoring_detections = person_detections + sharp_detections
     motion_score = max(0, min(float(payload.motionScore), 1))
@@ -851,6 +854,7 @@ def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticate
         'personDetected': bool(person_detections),
         'personCount': len(person_detections),
         'sharpObjects': sharp_detections,
+        'harmlessObjects': harmless_detections,
         'objectCandidates': object_tracks,
         'sharpObjectCount': len(sharp_detections),
         'confidence': confidence,
