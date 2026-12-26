@@ -1,0 +1,10 @@
+
+> threat-command-frontend@0.0.0 dev
+> vite --host 0.0.0.0 --port 4173
+
+Port 4173 is in use, trying another one...
+
+  VITE v8.2.2  ready in 1332 ms
+
+  âžœ  Local:   http://localhost:4174/
+  âžœ  Network: http://<PRIVATE_IP>:4174/  Wi-Fi
