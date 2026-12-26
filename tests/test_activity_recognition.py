@@ -105,6 +105,21 @@ class ActivityRecognitionTests(unittest.TestCase):
         result = classify_activity([0, 0, 20, 80], [], 0.02)
         self.assertEqual(result['label'], 'standing')
 
+    def test_seated_person_with_extended_legs_is_not_mislabeled_standing(self):
+        coordinates = {
+            5: (45, 15), 6: (55, 15),
+            11: (45, 35), 12: (55, 35),
+            13: (65, 37), 14: (75, 37),
+            15: (85, 37), 16: (95, 37),
+            9: (35, 22), 10: (65, 22),
+        }
+        keypoints = [
+            {'index': index, 'x': x, 'y': y, 'confidence': 90}
+            for index, (x, y) in coordinates.items()
+        ]
+        result = classify_activity([0, 0, 100, 80], keypoints, 0.02)
+        self.assertEqual(result['label'], 'sitting')
+
 
 if __name__ == '__main__':
     unittest.main()

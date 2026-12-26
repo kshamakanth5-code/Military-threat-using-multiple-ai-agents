@@ -1,0 +1,1 @@
+"""ATAS backend application package."""

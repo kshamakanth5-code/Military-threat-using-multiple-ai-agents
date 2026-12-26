@@ -1,0 +1,71 @@
+{
+  "assetPolicy": "Existing model files are cataloged in place; no weights were moved or fabricated.",
+  "models": [
+    {
+      "name": "YOLO person/object detector",
+      "path": "../../yolo11n.pt",
+      "available": true,
+      "usedBy": "backend/server.py"
+    },
+    {
+      "name": "YOLO pose estimator",
+      "path": "../../yolo11n-pose.pt",
+      "available": true,
+      "usedBy": "backend/server.py"
+    },
+    {
+      "name": "YOLO classification base",
+      "path": "../../yolo11n-cls.pt",
+      "available": true,
+      "usedBy": "models/training/"
+    },
+    {
+      "name": "YOLO-World detector",
+      "path": "../../yolov8s-worldv2.pt",
+      "available": true,
+      "usedBy": "backend/server.py"
+    },
+    {
+      "name": "Threat image classifier",
+      "path": "../../backend/threat_model.pth",
+      "available": true,
+      "usedBy": "backend/services/threat_model.py"
+    },
+    {
+      "name": "ATAS human-motion image classifier",
+      "path": "../../backend/atas_human_motion_image_model.pth",
+      "available": true,
+      "usedBy": "models/training/train_atas_human_motion.py"
+    },
+    {
+      "name": "CMU binary activity image model",
+      "path": "../../backend/cmu_binary_activity_model.pth",
+      "available": true,
+      "usedBy": "models/training/train_cmu_binary_activity.py"
+    },
+    {
+      "name": "HAR image classifier",
+      "path": "../../backend/har_starter_image_model.pth",
+      "available": true,
+      "usedBy": "models/training/train_har_starter.py"
+    },
+    {
+      "name": "Temporal activity GRU",
+      "path": "../activity_recognition/activity_model.pth",
+      "available": false,
+      "usedBy": "backend/agents/activity_recognition_agent.py"
+    },
+    {
+      "name": "Fine-tuned object detectors",
+      "path": "../../runs/detect/*/weights/best.pt",
+      "available": true,
+      "usedBy": "backend/server.py"
+    },
+    {
+      "name": "Sharp/non-sharp image classifier",
+      "path": "../../runs/classify/sharp_vs_nonsharp_classifier/weights/best.pt",
+      "available": true,
+      "usedBy": "models/training/train_sharp_binary_classifier.py"
+    }
+  ]
+}

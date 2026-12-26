@@ -8,7 +8,7 @@ import urllib.request
 import uuid
 from contextlib import closing
 from datetime import datetime, timezone
-from backend.email_service import send_threat_notification
+from backend.services.email_service import send_threat_notification
 
 
 logger = logging.getLogger(__name__)
@@ -38,7 +38,8 @@ def _supabase_request(method: str, path: str, body: dict | None = None, *, prefe
 
 
 def _deliver_queued_alert(alert_id: str, supabase_id: str, confidence: float, threat_level: str,
-                          threat_type: str, location: str | None, message: str, detected_at: str) -> dict:
+                          threat_type: str, location: str | None, message: str, detected_at: str,
+                          report: dict | None = None) -> dict:
     """Claim a Supabase alert, send with server-side SMTP, then record acceptance."""
     recipient = os.getenv('ALERT_EMAIL', '').strip()
     if not recipient or '@' not in recipient:
@@ -56,7 +57,7 @@ def _deliver_queued_alert(alert_id: str, supabase_id: str, confidence: float, th
 
         accepted = send_threat_notification(
             recipient, confidence, threat_level, message, detected_at, alert_id,
-            threat_type=threat_type, location=location,
+            threat_type=threat_type, location=location, report=report,
         )
         if accepted:
             status, error = 'sent', None
@@ -151,6 +152,10 @@ def process_threat_event(event: dict, user: dict, database_path) -> dict:
             location = event.get('location')
             detected_at = str(event.get('timestamp') or now.isoformat())
             message = str(event.get('reason') or 'Threat confidence exceeded the configured email threshold.')[:1000]
+            report = event.get('report') if isinstance(event.get('report'), dict) else None
+            stored_message = message
+            if report:
+                stored_message += '\n\nAnalysis Report (JSON):\n' + json.dumps(report, ensure_ascii=False, default=str)
             supabase_id = str(uuid.uuid4())
             try:
                 _supabase_request(
@@ -163,7 +168,7 @@ def process_threat_event(event: dict, user: dict, database_path) -> dict:
                         'confidence': stored_confidence,
                         'location': location,
                         'detected_at': detected_at,
-                        'message': message,
+                        'message': stored_message,
                         'email_recipient': None,
                         'email_status': 'pending',
                     },
@@ -180,7 +185,7 @@ def process_threat_event(event: dict, user: dict, database_path) -> dict:
                 return result
 
             delivery = _deliver_queued_alert(alert_id, supabase_id, stored_confidence, threat_level,
-                                             threat_type, location, message, detected_at)
+                                             threat_type, location, message, detected_at, report)
             result['emailStatus'] = delivery['emailStatus']
             result['emailSent'] = delivery['emailStatus'] == 'SENT'
             if delivery.get('error'):

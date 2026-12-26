@@ -1,0 +1,19 @@
+{
+  "layout": "dataset/{train,test}; pre-existing validation data is stored under dataset/train/validation",
+  "storage": "Dataset files are hard links to the original files where supported; originals remain in place.",
+  "notes": [
+    "Human-action image datasets and object/scene datasets remain in separate task folders.",
+    "HAR and ATAS validation samples remain under train/validation, not mixed into train or test examples.",
+    "CMU subject files are grouped without splitting a subject: subjects 01/02/03 train, 06/08/09 test, 05 validation; other subjects use a stable subject-ID split.",
+    "Normal Class and Wall crossing are split by numbered sequence directory (IDs divisible by five go to test) to keep frames from a sequence together.",
+    "Sharp-object and weapon-detection source validation folders are mapped to the consolidated test folder."
+  ],
+  "linkedFileCounts": {
+    "HAR": 750,
+    "ATAS_HUMAN_MOTION": 380,
+    "CMU_Motion": 4343,
+    "sequence_scene_frames": 68697,
+    "sharp_and_weapon_detection": 1754
+  },
+  "totalLinkedFiles": 75924
+}

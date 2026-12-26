@@ -1,0 +1,102 @@
+{
+  "format": "YOLO object detection plus annotations.jsonl metadata",
+  "image_counts": {
+    "train": 14605,
+    "val": 3095,
+    "test": 3149
+  },
+  "source_types": {
+    "train": {
+      "annotated_weapon_source": 252,
+      "normal_cctv_negative": 14353
+    },
+    "val": {
+      "annotated_weapon_source": 38,
+      "normal_cctv_negative": 3057
+    },
+    "test": {
+      "annotated_weapon_source": 107,
+      "normal_cctv_negative": 3042
+    }
+  },
+  "annotated_object_counts": {
+    "train": {
+      "smg": 95,
+      "shotgun": 66,
+      "knife": 119,
+      "sword": 75,
+      "sniper": 64,
+      "handgun": 92,
+      "automatic_rifle": 108
+    },
+    "val": {
+      "sword": 20,
+      "smg": 9,
+      "handgun": 19,
+      "sniper": 7,
+      "automatic_rifle": 9,
+      "knife": 11,
+      "shotgun": 20
+    },
+    "test": {
+      "smg": 41,
+      "sniper": 44,
+      "automatic_rifle": 28,
+      "handgun": 48,
+      "knife": 28,
+      "shotgun": 32,
+      "sword": 35
+    }
+  },
+  "classes": [
+    {
+      "id": 0,
+      "name": "knife",
+      "object_name": "knife",
+      "object_category": "SHARP_DANGEROUS"
+    },
+    {
+      "id": 1,
+      "name": "sword",
+      "object_name": "sword",
+      "object_category": "SHARP_DANGEROUS"
+    },
+    {
+      "id": 2,
+      "name": "handgun",
+      "object_name": "handgun",
+      "object_category": "FIREARM_DANGEROUS"
+    },
+    {
+      "id": 3,
+      "name": "automatic_rifle",
+      "object_name": "automatic rifle",
+      "object_category": "FIREARM_DANGEROUS"
+    },
+    {
+      "id": 4,
+      "name": "shotgun",
+      "object_name": "shotgun",
+      "object_category": "FIREARM_DANGEROUS"
+    },
+    {
+      "id": 5,
+      "name": "smg",
+      "object_name": "submachine gun",
+      "object_category": "FIREARM_DANGEROUS"
+    },
+    {
+      "id": 6,
+      "name": "sniper",
+      "object_name": "sniper rifle",
+      "object_category": "FIREARM_DANGEROUS"
+    }
+  ],
+  "negative_images_use_empty_yolo_label_files": true,
+  "normal_sequence_counts": {
+    "train": 133,
+    "val": 28,
+    "test": 29
+  },
+  "images_hardlinked_when_supported": true
+}

@@ -22,7 +22,14 @@ dataset_frames/
 runs/
 *.log
 activity_dataset/
-dataset/
+knife_dataset/
+dataset/guns_knives_coco/
+dataset/images/
+dataset/knife_only/
+dataset/labels/
+dataset/open_images_v7_objects/
+dataset/test/
+dataset/train/
 
 # Large model/checkpoint artifacts
 *.pt

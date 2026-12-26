@@ -1,475 +1,273 @@
-# ATAS: AI Threat Anticipation System
+# ATAS — AI Threat Anticipation System
 
-ATAS is a multi-agent, real-time computer-vision threat anticipation system. It receives camera frames, detects people and objects, extracts human pose, recognizes activity, builds contextual risk evidence, visualizes risk on the live dashboard, and routes confirmed critical events to the Alert Agent.
+ATAS is a computer-vision decision-support prototype. The browser dashboard submits camera frames to a FastAPI backend, which combines person/object detection, pose and activity cues, temporal context, and risk analysis. Confirmed high-confidence events can enter an authenticated alert workflow.
 
-The system is designed as a decision-support and early-warning platform. Its outputs are risk estimates that require human verification; they are not proof of criminal intent.
+Scores and labels are probabilistic signals for human review, not proof of intent or criminal activity.
 
-## Core Pipeline
+## What is in this repository
+
+- Two React/Vite user interfaces: `frontend/` (primary dashboard) and `command-center/` (alternate interface).
+- A FastAPI service with camera analysis, account and password-reset endpoints, risk reports, model prediction/training, feedback, and alert processing.
+- JavaScript agent definitions in the root `agents/` folder; Python agent/runtime implementations in `backend/agents/`.
+- Python services for object detection, risk aggregation, temporal context, facial-expression helpers, email, and the threat image model.
+- Model training implementations under `models/training/`, with compatibility imports and commands retained under `backend/`.
+- Existing datasets and checkpoints cataloged under `dataset/` and `models/`. Large local assets have **not** been moved or duplicated.
+- Placeholder-only `wear_classification/`; no wear-classification code, dataset, or weights were found.
+
+## Architecture
 
 ```text
-Live camera or uploaded video
-        |
-        v
-Detection Agent
-        |
-        v
-Pose Extraction Agent
-        |
-        v
-Activity Recognition Agent
-        |
-        v
-Intent Prediction Agent
-        |
-        v
-Threat Analysis Agent
-        |
-        v
-Structured threat event and risk score
-        |
-        +----------------------+
-        |                      |
-        v                      v
-Heatmap visualization       Alert & Learning Agent
-                               |
-                               v
-                         Email Notification Service
-                               |
-                               v
-                    Local SQLite alert persistence
+Browser camera
+    |
+    v
+React dashboard (frontend/ or command-center/)
+    |
+    v
+FastAPI composition root: backend/server.py
+    |-- backend/routes/             API route groups
+    |-- backend/api/schemas.py      Request contracts
+    |-- backend/authentication/     Password helpers
+    |-- backend/database/           SQLite initialization
+    |-- backend/agents/             Activity, posture, alert/learning
+    |-- backend/services/           Detection, threat, risk, email services
+    |-- backend/utils/paths.py      Stable project/data roots
+    |
+    +--> local SQLite: backend/accounts.db
+    +--> optional Supabase threat-alert queue
+    +--> SMTP delivery for eligible alerts
 ```
 
-The frontend agent definitions are composed in `agents/index.js`. The live camera inference path is implemented by the FastAPI backend and called by `frontend/src/App.jsx`.
+The route tables are separated into `backend/routes/`; their handlers remain in `backend/server.py` because the current endpoints share model state and helper functions. This keeps the existing `backend.server:app` entry point and tested handler import paths working while establishing route boundaries.
 
-## Project Structure
+## Folder map
 
 ```text
 .
-â”œâ”€â”€ agents/                         JavaScript agent definitions
-â”‚   â”œâ”€â”€ detectionAgent.js
-â”‚   â”œâ”€â”€ poseExtractionAgent.js
-â”‚   â”œâ”€â”€ activityRecognitionAgent.js
-â”‚   â”œâ”€â”€ intentPredictionAgent.js
-â”‚   â”œâ”€â”€ threatAnalysisAgent.js
-â”‚   â”œâ”€â”€ explainabilityAgent.js
-â”‚   â”œâ”€â”€ alertLearningAgent.js
-â”‚   â””â”€â”€ index.js
-â”œâ”€â”€ backend/
-â”‚   â”œâ”€â”€ server.py                   FastAPI entrypoint and live frame route
-â”‚   â”œâ”€â”€ agents.py                   Agent mesh and Alert Agent policy
-â”‚   â”œâ”€â”€ email_service.py            SMTP threat notification service
-â”‚   â”œâ”€â”€ temporal_context.py         Temporal movement and aggression context
-â”‚   â”œâ”€â”€ multimodal_risk.py          Sensor and evidence aggregation
-â”‚   â”œâ”€â”€ anomaly_risk.py             Anomaly risk report
-â”‚   â”œâ”€â”€ facial_expression.py        Facial-expression and next-action helpers
-â”‚   â”œâ”€â”€ train_pipeline.py           Normal/wall-crossing image model pipeline
-â”‚   â”œâ”€â”€ activity_recognition.py     Activity labels, pose features, GRU and temporal smoother
-â”‚   â”œâ”€â”€ train_activity.py           Subject-separated pose-sequence trainer and evaluator
-â”‚   â”œâ”€â”€ model_meta.json             Threat model metadata
-â”‚   â””â”€â”€ accounts.db                 Local account/session/alert database at runtime
-â”œâ”€â”€ frontend/
-â”‚   â”œâ”€â”€ src/App.jsx                 React dashboard, login, camera, heatmap
-â”‚   â”œâ”€â”€ src/lib/supabase.js         Optional Supabase client
-â”‚   â”œâ”€â”€ package.json                Vite frontend dependencies and scripts
-â”‚   â””â”€â”€ .env.local                  Local Supabase frontend configuration
-â”œâ”€â”€ dataset_frames/                 Normal and wall-crossing image data
-â”œâ”€â”€ tests/                          Standard-library regression tests
-â”œâ”€â”€ supabase/migrations/            Optional Supabase SQL migration
-â”œâ”€â”€ requirements.txt                Python dependencies
-â”œâ”€â”€ .env.example                    SMTP and risk-policy template
-â””â”€â”€ .gitignore                      Local secrets, databases, models, and builds
+|-- agents/                         Existing JavaScript agent mesh
+|-- backend/
+|   |-- api/schemas.py              Request models
+|   |-- routes/                     Auth, analysis, alerts, system routes
+|   |-- services/                   Detection, risk, mail, threat model
+|   |-- agents/                     Activity, posture, alert/learning logic
+|   |-- authentication/             Password digest helper
+|   |-- database/                   SQLite account schema initialization
+|   |-- utils/paths.py              Repository and asset path constants
+|   |-- server.py                   FastAPI app and endpoint handlers
+|   `-- *.py                        Compatibility imports for old module paths
+|-- frontend/
+|   `-- src/
+|       |-- pages/                  Primary dashboard page
+|       |-- components/             Reusable detection label
+|       |-- dashboard/              Risk visualization helpers
+|       |-- services/               Configurable API URL
+|       `-- hooks/                  Reserved for shared React hooks
+|-- command-center/
+|   `-- src/pages/                  Alternate command-center page
+|-- dataset/
+|   |-- raw/, processed/, annotations/
+|   `-- object_detection/, pose_estimation/, activity_recognition/,
+|       weapon_detection/, normal_activity/
+|-- activity_dataset/               Existing activity/motion sources (local)
+|-- dataset_frames/                 Existing threat/object frames (local)
+|-- knife_dataset/                  Extracted one-class knife data (local, ignored)
+|-- models/
+|   |-- object_detection/, pose_estimation/, activity_recognition/,
+|   |-- threat_classification/, evaluation/, model_metadata/
+|   `-- training/                   Training implementation
+|-- wear_classification/            Empty-feature documentation/placeholders
+|-- database/                       SQLite/Supabase documentation catalog
+|-- supabase/                       Supabase CLI config, migrations, functions
+|-- documentation/                  Architecture notes
+|-- config/                         Configuration guidance
+|-- scripts/                        Dataset organization utility
+|-- tests/                          Python unittest suite
+|-- requirements.txt
+|-- .env.example
+`-- README.md
 ```
 
-## Technology Stack
+The old import paths (`backend.object_detection`, `backend.activity_recognition`, `backend.train_activity`, etc.) remain as compatibility shims. Use the new package paths for new code.
 
-### Backend
+## Technology
 
-- Python 3
-- FastAPI
-- Uvicorn
-- SQLite for the current local account and alert runtime
-- PyTorch and Torchvision
-- Ultralytics YOLO for object and pose detection
-- Pillow and OpenCV-related dependencies for image handling
-- Python `smtplib` for SMTP email delivery
+- **Backend:** Python, FastAPI, Uvicorn, Pydantic, SQLite
+- **Vision/ML:** PyTorch, Torchvision, Ultralytics YOLO, OpenCV, Pillow, Transformers/CLIP dependencies
+- **Frontend:** React 19, Vite, Framer Motion, Lucide React
+- **Optional integrations:** Supabase REST/PostgreSQL for queued alerts; SMTP for email
 
-### Frontend
+## Setup
 
-- React 19
-- Vite
-- Framer Motion
-- Lucide React
-- Browser camera APIs using `getUserMedia`
-- Canvas frame capture and periodic backend analysis
+### Python backend
 
-### Optional Database Integration
-
-The frontend includes `@supabase/supabase-js` and an optional client in `frontend/src/lib/supabase.js`. The current runtime still uses SQLite. Supabase is prepared for a server-side or Edge Function alert queue and does not replace the existing SQLite authentication flow automatically.
-
-## Agents
-
-### 1. Detection Agent
-
-Uses the available YOLO models to identify people and detected objects. Person detections include normalized bounding boxes and confidence values. Overlapping person boxes are deduplicated using intersection-over-union logic so one person is not counted twice.
-
-Dangerous-object detections are restricted to knife, gun, launcher, bomb, and other supported weapon labels. Other objects detected by the general COCO model are returned as harmless objects and do not raise the threat score. `backend/train_weapon.py` prepares a filtered knife/gun/launcher dataset; when the Simuletic CCTV dataset is downloaded to `activity_dataset/cctv-weapon-dataset`, it also uses its generic weapon boxes as a separate class and its person-only frames as negative examples. The Simuletic dataset is synthetic and CC BY 4.0; it has no bomb-specific labels, so bomb detection remains open-vocabulary and needs a separately labeled evaluation set.
-
-Download the Simuletic source files while preserving their YOLO annotations, then prepare and train the detector:
+From the repository root in PowerShell:
 
 ```powershell
-python -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='Simuletic/cctv-weapon-dataset', repo_type='dataset', local_dir='activity_dataset/cctv-weapon-dataset')"
-python -m backend.train_weapon
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 ```
 
-The filtered dataset and trained checkpoints are local generated artifacts covered by `.gitignore`. The HF sample has six scene groups; the trainer holds out Scenes 5 and 6 for validation. Its generic weapon boxes are not relabeled as guns or knives. The latest fine-tune scored very poorly on that generic weapon class, so the backend keeps the better validated local detector first and only uses the HF checkpoint as a fallback when the local checkpoint is absent.
+If PowerShell blocks activation:
 
-For sharp objects, the live path combines `runs/detect/sharp_object_detector/weights/best.pt` with YOLO-World prompts for blades, shiny blades, and sharp metal objects. On the 32-image `dataset_frames/sharp_object_detection/val` split, this ensemble matched 37 of 41 labeled knife/sword boxes at IoU 0.50, with one unmatched detection (90.2% recall, 97.4% precision). That validation set has very few small objects, so it does not establish reliable performance for tiny blades.
-
-The weapon detector now loads `runs/detect/knife_dataset_training_20261001/weights/best.pt` first. This checkpoint was fine-tuned for six epochs from the existing knife/blade detector using the prepared `dataset/guns_knives_coco` set (knife, blade, and gun boxes). On its 492-image held-out test split it reached 0.499 mAP50, compared with 0.413 for the prior checkpoint; knife recall was 0.471 and blade recall was 0.099. Blade coverage remains weak because the split contains only 16 blade images, so knife/blade detections should be treated as a cue for review rather than a guaranteed identification.
-
-### 2. Pose Extraction Agent
-
-Uses `yolo11n-pose.pt` to extract human keypoints. Keypoints include normalized coordinates and confidence values. Pose boxes support activity classification and dashboard skeleton overlays.
-
-### 3. Activity Recognition Agent
-
-The live recognizer reuses YOLO11's COCO-17 pose keypoints and keeps a short pose history for each tracked person. It applies temporal voting and can load a trained GRU sequence model from `backend/activity_model.pth`. Its extensible labels include:
-
-- standing
-- sitting
-- squatting
-- walking
-- running
-- jumping
-- dancing
-- waving
-- hands up
-- clapping
-- kicking
-- bending
-- falling
-- lying
-- crawling
-- sleeping
-- jogging
-- kneeling
-- raising hands
-- turning
-- stopping
-- starting to walk
-- starting to run
-- climbing
-- crouching
-
-When a full activity GRU is not available, the live path reports sustained per-person movement as `MOVING` from the tracked box trajectory and uses pose geometry for coarse postures. Specific gait labels such as walking versus running still need a reliable, real-camera temporal model. Training data layout and limitations are documented in `activity_dataset/README.md`.
-
-The API response contains per-person `activityPrediction` and `activityPredictions` records with activity, normalized confidence, timestamp, pose availability, and a stable per-user person ID. Set `ACTIVITY_DEBUG=true` to include keypoints and the corresponding risk score in the API's `activityDebug` field without changing the UI.
-
-### 4. Intent Prediction Agent
-
-Provides an intent-oriented interpretation of movement and trajectory context, such as routine patrol, suspicious intent, restricted approach, concealment, or possible intrusion.
-
-### 5. Threat Analysis Agent
-
-Combines detection, pose, motion, activity, object evidence, temporal context, anomaly reports, and sensor availability into a structured threat result. The live response includes fields such as:
-
-```json
-{
-  "threatLevel": "HIGH",
-  "riskScore": 82,
-  "confidence": 82,
-  "activity": "running",
-  "timestamp": "2026-09-24T10:00:00+00:00",
-  "threatEvent": {
-    "userId": "authenticated-user-id",
-    "riskScore": 82,
-    "threatLevel": "HIGH",
-    "reason": "...",
-    "source": "live_camera"
-  }
-}
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ```
 
-### 6. Explainability Agent
+Copy `.env.example` to `.env` and set only the server-side values required for the features you enable. For email, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD`, and `ALERT_EMAIL`. For Supabase queueing, configure `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. Use a Gmail App Password, not your normal account password.
 
-Generates operator-facing rationale and contextual explanations from the detected evidence. It does not make email decisions.
+Start the API:
 
-### 7. Alert Agent
+```powershell
+python -m uvicorn backend.server:app --host 0.0.0.0 --port 8000
+```
 
-Implemented in `backend/agents.py` as `process_threat_event`. It:
+Check `http://localhost:8000/api/health`; interactive API documentation is at `http://localhost:8000/docs`.
 
-1. Receives the structured threat event.
-2. Reads the authenticated user ID and email from the server session.
-3. Normalizes confidence to the range 0â€“1 and queues an alert at `0.75` or higher.
-4. Applies the existing per-user cooldown so camera frames from one continuing incident do not create an email every two seconds.
-5. Inserts a `pending` row in Supabase and records the audit result in SQLite.
-6. The trusted FastAPI backend atomically claims the queued row, sends through configured SMTP, and updates the Supabase row only after the SMTP server accepts the message.
+### Primary frontend
 
-### 8. Learning Agent
+```powershell
+npm --prefix frontend install
+npm --prefix frontend run dev
+```
 
-The existing Alert & Learning Agent mesh records feedback and exposes an agent-feedback endpoint. Operator feedback is stored for later model refinement; automatic retraining is not claimed by the current implementation.
+Open `http://localhost:4173`. The frontend defaults to the API at `http://localhost:8000`; override it in `frontend/.env.local`:
 
-## Authentication and Security
+```env
+VITE_API_BASE_URL=http://localhost:8000
+```
 
-Registration and login are implemented by the FastAPI backend using local SQLite accounts. Passwords are stored as PBKDF2-SHA256 digests with per-account salts.
+### Alternate command center
 
-Successful login returns:
+```powershell
+npm --prefix command-center install
+npm --prefix command-center run dev
+```
 
-- `userId`
-- authenticated email
-- user name
-- session token
+Both Vite apps default to port `4173`; run one at a time unless you change the selected app's Vite port. The alternate app also supports `VITE_API_BASE_URL` in `command-center/.env.local`.
 
-Protected analysis and alert routes require:
+## Data and model assets
+
+Existing data and model binaries were left in place to preserve the local setup. `dataset/README.md` maps current data roots to the intended task folders. Training scripts and the inference service still reference the original locations.
+
+### Models observed in the workspace
+
+| Asset | Local path | Status |
+|---|---|---|
+| YOLO person/object detector | `yolo11n.pt` | Present |
+| YOLO pose estimator | `yolo11n-pose.pt` | Present |
+| YOLO classifier base | `yolo11n-cls.pt` | Present |
+| YOLO-World detector | `yolov8s-worldv2.pt` | Present |
+| Threat image classifier | `backend/threat_model.pth` | Present |
+| ATAS human-motion image classifier | `backend/atas_human_motion_image_model.pth` | Present |
+| CMU binary activity image model | `backend/cmu_binary_activity_model.pth` | Present |
+| HAR image model | `backend/har_starter_image_model.pth` | Present |
+| Temporal activity GRU | `models/activity_recognition/activity_model.pth` | **Missing** |
+| Fine-tuned YOLO detectors | `runs/detect/*/weights/best.pt` | Multiple local checkpoints present |
+| Sharp/non-sharp classifier | `runs/classify/sharp_vs_nonsharp_classifier/weights/best.pt` | Present |
+
+See [models/model_metadata/model_availability.json](./models/model_metadata/model_availability.json). The backend currently resolves base weights at the repository root and fine-tuned detector candidates under `runs/`.
+
+### Dataset limitations
+
+- The threat image classifier uses the `Normal Class` and `Wall crossing` labels.
+- Object datasets do not cover every requested class; see [dataset/DATASET_NOTES.md](./dataset/DATASET_NOTES.md) and [dataset/README.md](./dataset/README.md).
+- Activity training requires genuine subject-separated labeled clips. See [activity_dataset/README.md](./activity_dataset/README.md).
+- Do not infer activity labels from weapon, scene, or wall-crossing labels.
+
+## Main capabilities
+
+### Detection and pose
+
+The backend uses available YOLO weights for person, pose, and object cues. Sharp-object candidates are temporally confirmed and reported as a generic sharp-object category. Overlap suppression and confidence thresholds reduce duplicate/ambiguous reports but cannot eliminate false positives or false negatives. A model detection is not proof an item is dangerous.
+
+### Activity and context
+
+The activity recognizer retains short pose histories and can load a temporal GRU. That GRU checkpoint is absent, so the live path falls back to coarse posture and movement signals. Temporal and anomaly reports provide supporting context, not a definitive event classification.
+
+### Heatmaps and risk
+
+The dashboard overlays per-person and per-object risk regions using frame-relative percentage coordinates. Default heatmap threshold is `RISK_THRESHOLD_HEATMAP=60`; risk bands range from normal/low through high, serious, very high, and critical. Risk values require calibration against representative labeled data.
+
+### Authentication and email alerts
+
+Operator accounts and sessions use local SQLite. Passwords are PBKDF2-SHA256 digests with unique salts. Protected requests use:
 
 ```text
 Authorization: Bearer <sessionToken>
 ```
 
-The backend resolves the recipient email from the session. The frontend cannot select an arbitrary alert recipient.
+Eligible alerts use a normalized confidence threshold of `0.75` and a per-user cooldown (`ALERT_COOLDOWN_MINUTES`, default 5). The backend inserts a pending Supabase row, claims it for processing, sends via SMTP, then records `sent` or `failed`. Keep service-role credentials and SMTP secrets server-side. Do not enable a Resend database webhook while SMTP queue delivery is active.
 
-Security measures include:
-
-- SMTP credentials remain server-side.
-- `.env` and `*.env.local` are ignored by Git.
-- SMTP passwords, API keys, and tokens are not logged.
-- Alert requests without a valid session return `401`.
-- Email content sanitizes dynamic values.
-- Email failures do not stop frame processing.
-- Alert delivery failures are persisted as failed statuses.
-
-## Risk and Heatmap Policy
-
-The current heatmap uses per-person and per-object risk regions returned by `/api/analyze-frame`.
-
-Each region contains:
-
-```json
-{
-  "personId": "person_01",
-  "entityType": "person",
-  "x": 10,
-  "y": 20,
-  "width": 30,
-  "height": 40,
-  "centerX": 25,
-  "centerY": 40,
-  "riskScore": 72,
-  "riskBand": "SERIOUS_RISK",
-  "heatmapActive": true,
-  "activity": "running"
-}
-```
-
-Coordinates are percentages of the camera frame, so the frontend can overlay them directly over the existing video.
-
-### Risk Colors
-
-| Risk | Meaning | Color |
-|---:|---|---|
-| 0-29% | Normal | Blue |
-| 30-59% | Low risk | Green |
-| 60-74% | High-risk zone begins | Yellow |
-| 75-89% | Serious risk | Orange |
-| 90-94% | Very high risk | Red |
-| 95-100% | Critical threat | Deep purple |
-
-The dashboard provides two camera modes:
-
-- **Normal camera:** live feed without heatmap tint.
-- **Heatmap camera:** full-screen risk tint plus localized heat regions and detections.
-
-## Alert Policy
-
-Default policy:
-
-```env
-RISK_THRESHOLD_HEATMAP=60
-ALERT_COOLDOWN_MINUTES=5
-```
-
-- Risk below 60% does not activate a risk heatmap.
-- Risk from 60% activates the heatmap.
-- Email eligibility uses normalized confidence `confidence >= 0.75` (75.0% qualifies).
-- An alert attempt suppresses repeat emails for five minutes per user, including provider failures.
-- Edge Function email failures are recorded as `email_status='failed'` and do not crash camera analysis.
-
-The Alert Agent does not send one email per frame.
-
-## Email Notifications
-
-Threat alert and operator confirmation email use server-side SMTP configured in the root `.env`. For Gmail, use a Google App Password rather than the normal account password. The alert recipient is the server-side `ALERT_EMAIL` value:
-
-```env
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_FROM=sender@example.com
-SMTP_USERNAME=sender@example.com
-SMTP_PASSWORD=google-app-password
-ALERT_EMAIL=operator@example.com
-```
-
-The threat email gate is based on normalized confidence: `confidence >= 0.75`. The Supabase column stores the existing percentage scale. A successful SMTP send sets `email_status='sent'`, `sent_to`, and `sent_at`; failures remain failed and leave `sent_to` null. Do not enable the Resend Database Webhook while using SMTP, or both providers may send the same alert. The Edge Function remains available for a future Resend setup with a verified sender domain.
-
-The dashboard also supports a browser notification after a confirmed alert if notification permission is granted. A true background mobile push notification would require a push provider such as Firebase Cloud Messaging and a service worker.
-
-## API Routes
-
-Important backend routes:
+## API endpoints
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/api/health` | Backend/model/email configuration status |
-| POST | `/api/register` | Create a local operator account |
-| POST | `/api/login` | Authenticate and issue a session token |
-| POST | `/api/forgot-password` | Request a reset link (always returns a generic response) |
-| POST | `/api/reset-password` | Validate a one-time token and replace the password |
-| POST | `/api/resend-confirmation` | Resend confirmation through the authenticated account email |
-| POST | `/api/analyze-frame` | Analyze a live camera frame and return agents, risk, regions, and alert state |
-| POST | `/api/threat-alert` | Process an authenticated manual threat event |
-| GET | `/api/agents` | Return the current agent mesh |
-| POST | `/api/agent-feedback` | Store operator activity feedback |
-| GET | `/api/dataset` | Return dataset and model overview |
-| POST | `/api/multimodal-risk` | Build a multimodal risk report |
-| POST | `/api/temporal-context` | Build a temporal movement report |
-| POST | `/api/anomaly-risk` | Build an anomaly risk report |
-| POST | `/api/predict` | Predict a stored image using the threat model |
-| POST | `/api/train` | Train the existing image threat model |
+| GET | `/api/health` | Backend/model/email status |
+| POST | `/api/register` | Create operator account |
+| POST | `/api/login` | Authenticate and create session |
+| POST | `/api/forgot-password` | Request a reset link |
+| POST | `/api/reset-password` | Consume a one-time reset token |
+| POST | `/api/resend-confirmation` | Resend account confirmation |
+| POST | `/api/analyze-frame` | Analyze a camera frame |
+| POST | `/api/threat-alert` | Process an authenticated threat event |
+| POST | `/api/test-threat-email` | Exercise alert/SMTP delivery |
+| GET | `/api/agents` | Return agent-mesh state |
+| POST | `/api/agent-feedback` | Record operator feedback |
+| GET | `/api/dataset` | Return dataset/model overview |
+| POST | `/api/multimodal-risk` | Build multimodal risk report |
+| POST | `/api/temporal-context` | Build temporal context |
+| POST | `/api/anomaly-risk` | Build anomaly report |
+| GET | `/api/research-mode` | Return research metadata |
+| POST | `/api/train` | Train the two-class threat image model |
+| POST | `/api/predict` | Predict from an image path |
 
-## Running the Project
+## Training and maintenance commands
 
-### Backend
-
-From the repository root:
-
-```powershell
-c:/Users/ksham/OneDrive/Desktop/major/.venv-1/Scripts/python.exe -m uvicorn backend.server:app --host 0.0.0.0 --port 8000
-```
-
-Or run the VS Code task named `Start backend`.
-
-### Frontend
+Training implementations are in `models/training/`. Existing backend module paths remain supported:
 
 ```powershell
-npm --prefix frontend run dev
+python -m models.training.train_activity
+python -m models.training.train_weapon
+python -m models.training.train_knife_only
+python -m models.training.train_guns_knives_coco
+python -m models.training.train_har_starter
+python -m models.training.train_atas_human_motion
+python -m models.training.train_cmu_binary_activity
+python -m models.training.train_open_images_v7_objects
+python -m models.training.train_sharp_binary_classifier
+python -m scripts.organize_datasets
 ```
 
-Open:
+Several training scripts require locally prepared datasets, optional downloads/packages, or source paths that must exist. Review each script and the dataset notes before running; training was not executed as part of this reorganization.
 
-```text
-http://localhost:4173
-```
-
-The backend API and interactive API documentation are available at:
-
-```text
-http://localhost:8000
-http://localhost:8000/docs
-```
-
-## Supabase Integration
-
-The optional Supabase frontend client is configured with:
-
-```env
-VITE_SUPABASE_URL=https://qneyazbyhpscccdqluda.supabase.co
-VITE_SUPABASE_ANON_KEY=your-publishable-key
-```
-
-These values belong in `frontend/.env.local`, which is ignored by Git.
-
-The existing migration at `supabase/migrations/20260924_create_threat_alerts.sql` describes `public.threat_alerts`, including:
-
-- threat type and level
-- confidence
-- location
-- detection and creation timestamps
-- message and recipient
-- pending/processing/sent/failed email state
-- indexes
-- a HIGH/CRITICAL queue trigger
-- Row Level Security
-
-The FastAPI backend inserts eligible rows with `email_status='pending'` using server-only `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. It atomically claims each row, sends through Gmail SMTP configured in the root `.env`, and updates the Supabase status only after SMTP accepts the message. Resend Edge Function files remain as a separate option for deployments with a verified sender domain; do not enable their database webhook when SMTP delivery is active.
-
-### Configure Gmail SMTP alerts
-
-Set these server-side values in the root `.env`:
-
-```env
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_FROM=kshamakanth5@gmail.com
-SMTP_USERNAME=kshamakanth5@gmail.com
-SMTP_PASSWORD=your-google-app-password
-ALERT_EMAIL=kshamakanth5@gmail.com
-```
-
-Password reset uses the same SMTP settings. Set `FRONTEND_URL` to the browser-visible app origin so reset links open the right deployment. Optional settings are `PASSWORD_RESET_EXPIRY_MINUTES` (default 15), `PASSWORD_RESET_MAX_REQUESTS` (default 3), and `PASSWORD_RESET_WINDOW_MINUTES` (default 15). Reset tokens are stored as hashes in a dedicated SQLite table; the existing accounts table is unchanged. A successful reset revokes the account's existing login sessions. No separate SQL migration is required; the backend creates the two reset tables when it initializes the existing SQLite database.
-
-Use a Google App Password, not the normal Gmail password. Keep the app password out of Git and browser environment files. Restart the backend after changing `.env`. The dashboard's **Send test email** action exercises the same queue and SMTP delivery path. If a Resend Database Webhook was previously created, disable it to prevent duplicate sends.
-
-Apply `supabase/migrations/20260925_add_email_delivery_metadata.sql` to the existing table if `sent_to` and `provider_email_id` are not already present. Gmail SMTP does not provide a Resend provider email ID, so `provider_email_id` stays null for SMTP sends.
 ## Testing
 
-The repository uses Python's standard-library `unittest` runner:
+Use the activated project virtual environment:
 
 ```powershell
-c:/Users/ksham/OneDrive/Desktop/major/.venv-1/Scripts/python.exe -m unittest discover -s tests -v
+python -m unittest discover -s tests -v
+npm --prefix frontend run build
+npm --prefix command-center run build
 ```
 
-The Python tests cover:
-
-- activity classification
-- jumping, dancing, and running heuristics
-- stationary-person risk behavior
-- overlapping-person deduplication
-- heatmap risk bands
-- physical-altercation temporal classification
-- strict confidence threshold behavior (including exactly 75%)
-- cooldown protection
-
-The legacy Resend Edge Function tests cover threshold boundaries and provider failure:
+The Python suite covers activity classification, object confirmation, risk/context helpers, password reset, and alert policy/cooldown behavior. Optional legacy Edge Function tests:
 
 ```powershell
 deno test -A supabase/functions/send-threat-alert/index_test.ts
 ```
 
-Build the frontend with:
+## Wear classification
 
-```powershell
-npm --prefix frontend run build
-```
+`wear_classification/` is independent and contains documentation placeholders only. No wear/clothing classifier, labeled training dataset, preprocessing pipeline, or weights were present during the inventory. No synthetic data or fake model was added.
 
-## End-to-End Verification
+## Known limitations and responsible use
 
-1. Start the backend and frontend.
-2. Register an operator account with a real email address.
-3. Configure Supabase server credentials, Gmail SMTP with a Google App Password, and `ALERT_EMAIL` in the root `.env`. Disable any old Resend Database Webhook.
-4. Log in and allow browser camera permission.
-5. Confirm the backend session token is issued by login.
-6. Open the normal camera view to inspect detections without tint.
-7. Switch to heatmap camera view.
-8. Observe blue/green colors for normal and low-risk activity.
-9. Observe yellow/orange/red/purple heat as risk increases.
-10. Generate an event below 75% and verify no email is sent.
-11. Generate an event at or above 75% and verify a pending Supabase row is inserted and claimed.
-12. Verify Gmail SMTP accepts one message, `email_status` becomes `sent`, `sent_to` is populated, and `sent_at` is set.
-13. Replay the same event and verify cooldown/claiming prevents duplicate email.
-14. Simulate an SMTP failure and verify `email_status='failed'` while the camera pipeline continues.
-
-## Current Limitations and Research Considerations
-
-- The available activity data is synthetic still imagery plus a small set of broad motion clips; it does not support reliable 28-class activity training. The live fallback reports generic movement and coarse posture.
-- The camera submits an analyzed frame every two seconds (0.5 fps), which is too sparse for reliable gait-cycle distinctions such as walking versus jogging versus running.
-- `train_activity.py` requires genuine action labels and subject-separated clips; it does not treat Normal/Wall crossing or weapon labels as activity ground truth.
-- The existing threat model metadata contains two image classes: `Normal Class` and `Wall crossing`, with 120 recorded training samples in the current metadata.
-- Heatmap risk is a decision-support estimate and should be calibrated against a labeled validation set.
-- Physical-altercation detection is a conservative multi-person rapid-motion heuristic, not proof that a fight occurred.
-- Camera framing, lighting, occlusion, pose confidence, detector confidence, and missing modalities affect output quality.
-- Threat email requires valid Gmail SMTP credentials, `ALERT_EMAIL`, and Supabase server credentials in the backend environment. SMTP failures are persisted as failed status.
-- The backend still uses SQLite for operator authentication and its local audit log; Supabase stores the email alert queue.
-
-## Responsible Deployment
-
-ATAS should be evaluated with representative, consented data and measured using precision, recall, false-positive rate, false-negative rate, calibration, and latency. Operators should be able to review the source frame and evidence before taking action. The system should not be used as the sole basis for law-enforcement, employment, housing, education, or other high-impact decisions.
+- Camera analysis is periodic rather than full-frame-rate; this limits gait distinctions.
+- Existing activity data does not establish reliable real-world performance for every configured label.
+- Detector performance depends on camera view, lighting, distance, occlusion, and training coverage.
+- Physical-aggression heuristics are not proof a fight occurred.
+- Threat and heatmap scores are not calibrated for all deployment conditions.
+- Browser notifications do not provide background mobile push.
+- Operators should review source imagery and evidence before acting.
+- Do not use ATAS as the sole basis for law-enforcement, employment, housing, education, or other high-impact decisions.

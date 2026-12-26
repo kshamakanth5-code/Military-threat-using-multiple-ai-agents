@@ -23,6 +23,16 @@ def sitting_points():
     return [{'index': index, 'x': x, 'y': y, 'confidence': 90} for index, (x, y) in coords.items()]
 
 
+def seated_with_extended_legs_points():
+    coords = {
+        5: (45, 15), 6: (55, 15),
+        11: (45, 35), 12: (55, 35),
+        13: (65, 37), 14: (75, 37),
+        15: (85, 37), 16: (95, 37),
+    }
+    return [{'index': index, 'x': x, 'y': y, 'confidence': 90} for index, (x, y) in coords.items()]
+
+
 class PostureActivityAgentTests(unittest.TestCase):
     def setUp(self):
         self.agent = PostureActivityAgent()
@@ -36,6 +46,10 @@ class PostureActivityAgentTests(unittest.TestCase):
         result = self.agent.classify([10, 10, 40, 45], sitting_points())
         self.assertEqual(result['activity'], 'SITTING')
         self.assertEqual(result['source'], 'pose_joint_geometry')
+
+    def test_seated_person_with_extended_legs_is_not_mislabeled_standing(self):
+        result = self.agent.classify([10, 10, 90, 45], seated_with_extended_legs_points())
+        self.assertEqual(result['activity'], 'SITTING')
 
     def test_box_shape_fallback_still_returns_one_of_the_two_labels(self):
         sitting = self.agent.classify([10, 10, 40, 45], [])

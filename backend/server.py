@@ -19,20 +19,24 @@ from dotenv import load_dotenv
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
 from PIL import Image
 
+from backend.api.schemas import AgentFeedbackRequest, CameraFrameRequest, ForgotPasswordRequest, LoginRequest, PredictRequest, RegisterRequest, ResetPasswordRequest, ThreatAlertRequest
+from backend.authentication.passwords import password_digest
 from backend.agents import build_agent_mesh as build_agent_mesh_from_module
+from backend.database.accounts import initialize_account_database
+from backend.routes import register_routes
 from backend.agents import process_threat_event, send_test_threat_email
-from backend.email_service import send_password_reset_email
-from backend.activity_recognition import ACTIVITIES, ACTIVITY_REQUIRED_SECONDS, TemporalActivityRecognizer
-from backend.posture_activity_agent import PostureActivityAgent
-from backend.anomaly_risk import build_anomaly_risk_report
-from backend.facial_expression import analyze_facial_expression, predict_next_actions
-from backend.multimodal_risk import build_multimodal_risk_report, build_research_summary
-from backend.object_detection import DANGEROUS_OBJECT_CLASSES, ObjectTemporalConfirmer, associate_person, box_iou, box_overlap_smaller, normalize_dangerous_label
-from backend.temporal_context import build_temporal_context, detect_interpersonal_aggression
-from backend.train_pipeline import dataset_overview, predict_image, train_model
+from backend.services.email_service import send_password_reset_email
+from backend.agents.activity_recognition_agent import ACTIVITIES, ACTIVITY_REQUIRED_SECONDS, TemporalActivityRecognizer
+from backend.agents.posture_activity_agent import PostureActivityAgent
+from backend.services.anomaly_risk import build_anomaly_risk_report
+from backend.services.facial_expression import analyze_facial_expression, predict_next_actions
+from backend.services.multimodal_risk import build_multimodal_risk_report, build_research_summary
+from backend.services.object_detection import DANGEROUS_OBJECT_CLASSES, KNIFE_DETECTION_CONFIDENCE, SHARP_OBJECT_CLASSES, ObjectTemporalConfirmer, associate_person, box_iou, box_overlap_smaller, normalize_dangerous_label, reportable_object_label
+from backend.services.temporal_context import build_temporal_context, detect_interpersonal_aggression
+from backend.services.threat_model import dataset_overview, predict_image, train_model
+from backend.utils.paths import BACKEND_ROOT, PROJECT_ROOT
 
 app = FastAPI(title='Threat Detection API', version='1.0.0')
 logger = logging.getLogger(__name__)
@@ -44,9 +48,9 @@ app.add_middleware(
     allow_headers=['*'],
 )
 
-ACCOUNT_DB = Path(__file__).resolve().parent / 'accounts.db'
-MODEL_ROOT = Path(__file__).resolve().parent.parent
-load_dotenv(MODEL_ROOT / '.env')
+ACCOUNT_DB = BACKEND_ROOT / 'accounts.db'
+MODEL_ROOT = PROJECT_ROOT
+load_dotenv(PROJECT_ROOT / '.env')
 WEAPON_MODEL_PATHS = [
     MODEL_ROOT / 'runs' / 'detect' / 'knife_only_detector' / 'weights' / 'best.pt',
     MODEL_ROOT / 'runs' / 'detect' / 'knife_dataset_training_20261001' / 'weights' / 'best.pt',
@@ -71,6 +75,8 @@ OPEN_VOCAB_SHARP_CONFIDENCE = max(0.1, min(float(os.getenv('OPEN_VOCAB_SHARP_CON
 KNIFE_DETECTION_IMAGE_SIZE = max(640, min(int(os.getenv('KNIFE_DETECTION_IMAGE_SIZE', '960')), 1280))
 GENERAL_OBJECT_IMAGE_SIZE = max(640, min(int(os.getenv('GENERAL_OBJECT_IMAGE_SIZE', '960')), 1280))
 OBJECT_CONFIRMATION_FRAMES = max(2, min(int(os.getenv('OBJECT_CONFIRMATION_FRAMES', '2')), 10))
+MIN_SHARP_CLASS_CONFIDENCE = 0.30
+CORROBORATED_SHARP_CLASS_CONFIDENCE = 0.45
 OBJECT_CONFIRMER = ObjectTemporalConfirmer(OBJECT_CONFIRMATION_FRAMES)
 ACTIVITY_CLASSES = [label.lower() for label in ACTIVITIES] + ['moving']
 ACTIVITY_RECOGNIZER = TemporalActivityRecognizer()
@@ -87,66 +93,8 @@ trained_sharp_model = None
 trained_sharp_model_attempted = False
 
 
-class LoginRequest(BaseModel):
-    email: str = ''
-    userName: str | None = None
-    password: str
-
-
-class RegisterRequest(BaseModel):
-    userName: str
-    email: str
-    password: str
-
-
-class ForgotPasswordRequest(BaseModel):
-    email: str
-
-
-class ResetPasswordRequest(BaseModel):
-    token: str
-    newPassword: str
-
-
-class ThreatAlertRequest(BaseModel):
-    level: str
-    summary: str
-    action: str
-    confidence: float = 0
-
-
-class CameraFrameRequest(BaseModel):
-    image: str
-    motionScore: float = 0
-    movingPersons: int = 0
-    movingObjects: int = 0
-
-
-class PredictRequest(BaseModel):
-    imagePath: str
-
-
-class AgentFeedbackRequest(BaseModel):
-    email: str
-    observedActivity: str
-    correctedActivity: str
-    threatLevel: str = 'LOW'
-
-
 def initialize_account_db():
-    with closing(sqlite3.connect(ACCOUNT_DB)) as connection, connection:
-        connection.execute('CREATE TABLE IF NOT EXISTS accounts (user_id TEXT UNIQUE, email TEXT PRIMARY KEY, user_name TEXT NOT NULL, password_hash TEXT NOT NULL)')
-        columns = {row[1] for row in connection.execute('PRAGMA table_info(accounts)').fetchall()}
-        if 'user_id' not in columns:
-            connection.execute('ALTER TABLE accounts ADD COLUMN user_id TEXT')
-            rows = connection.execute('SELECT email FROM accounts WHERE user_id IS NULL').fetchall()
-            for (email,) in rows:
-                connection.execute('UPDATE accounts SET user_id = ? WHERE email = ?', (str(uuid.uuid4()), email))
-        connection.execute('CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TEXT NOT NULL)')
-        connection.execute('CREATE TABLE IF NOT EXISTS password_reset_tokens (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL, used_at TEXT)')
-        connection.execute('CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user_id ON password_reset_tokens (user_id)')
-        connection.execute('CREATE TABLE IF NOT EXISTS password_reset_requests (email_hash TEXT NOT NULL, requested_at TEXT NOT NULL)')
-        connection.execute('CREATE INDEX IF NOT EXISTS idx_password_reset_requests_email_time ON password_reset_requests (email_hash, requested_at)')
+    initialize_account_database(ACCOUNT_DB)
 
 
 def _bounded_env_int(name: str, default: int, minimum: int, maximum: int) -> int:
@@ -270,7 +218,6 @@ def build_agent_mesh(dataset_info: dict, threat_level: str = 'MEDIUM', action: s
     ]
 
 
-@app.get('/api/health')
 def health():
     email_configured = all(os.getenv(key) for key in ('SMTP_HOST', 'SMTP_FROM', 'SMTP_USERNAME', 'SMTP_PASSWORD'))
     return {
@@ -386,6 +333,14 @@ def classify_activity(person_box, keypoints, motion_score):
 
     if shoulders and wrists:
         raised = [point for point in wrists if point['y'] < shoulders['y'] - torso_length * 0.15]
+        if len(raised) == 2 and both_legs_visible and motion_score >= 0.25:
+            ankle_points = [points_by_index[index] for index in (15, 16)]
+            wrist_height_delta = abs(wrists[0]['y'] - wrists[1]['y'])
+            ankle_height_delta = abs(ankle_points[0]['y'] - ankle_points[1]['y'])
+            if wrist_height_delta >= torso_length * 0.25 or ankle_height_delta >= torso_length * 0.2:
+                return {'label': 'dancing', 'confidence': round(min(base_confidence, 82))}
+            if motion_score >= 0.55:
+                return {'label': 'jumping', 'confidence': round(min(base_confidence, 82))}
         if raised:
             confidence_cap = 82 if len(raised) == 1 else 90
             return {'label': 'hands_up', 'confidence': round(min(base_confidence, confidence_cap))}
@@ -401,6 +356,8 @@ def classify_activity(person_box, keypoints, motion_score):
             return {'label': 'squatting', 'confidence': round(min(base_confidence, 78))}
         if torso_angle_from_vertical is not None and torso_angle_from_vertical >= 30:
             return {'label': 'bending', 'confidence': round(min(base_confidence, 78))}
+        if both_legs_visible and knee_angle >= 155 and hip_knee_ratio <= 0.55:
+            return {'label': 'sitting', 'confidence': round(base_confidence)}
         if both_legs_visible and knee_angle >= 155:
             return {'label': 'standing', 'confidence': round(base_confidence)}
 
@@ -450,12 +407,15 @@ def classify_risk_band(risk_score: float) -> str:
 def build_risk_regions(person_detections, pose_detections, motion_score: float, sharp_detections, object_detections=None) -> list[dict]:
     regions = []
     for index, person in enumerate(person_detections):
-        matching_pose = max(
-            pose_detections,
-            key=lambda item: box_iou(person['box'], item.get('box', [0, 0, 0, 0])),
-            default=None,
-        )
-        activity = matching_pose if matching_pose and box_iou(person['box'], matching_pose.get('box', [0, 0, 0, 0])) >= 0.1 else None
+        if len(pose_detections) == 1 and not pose_detections[0].get('box'):
+            activity = pose_detections[0]
+        else:
+            matching_pose = max(
+                pose_detections,
+                key=lambda item: box_iou(person['box'], item.get('box', [0, 0, 0, 0])),
+                default=None,
+            )
+            activity = matching_pose if matching_pose and box_iou(person['box'], matching_pose.get('box', [0, 0, 0, 0])) >= 0.1 else None
         activity = activity or {}
         activity_label = str(activity.get('activity') or ('low_confidence' if person else 'unknown')).lower()
         activity_risk = {
@@ -513,11 +473,8 @@ def load_sharp_model():
         try:
             from ultralytics import YOLO
             candidate = YOLO(str(MODEL_ROOT / 'yolov8s-worldv2.pt'))
-            # Broad appearance prompts (for example "shiny sharp object") often
-            # turn reflections, tools, and other elongated objects into false
-            # knife detections. Restrict open-vocabulary inference to concrete
-            # sharp-object classes; aliases are normalized after prediction.
-            candidate.set_classes(['knife', 'scissors', 'sword', 'blade'])
+            # Keep subtype labels internal; report detections as sharp objects.
+            candidate.set_classes(['knife', 'scissors', 'sword', 'blade', 'long shiny object'])
             sharp_model = candidate
         except Exception:
             logger.exception('Open-vocabulary sharp-object detector failed to load.')
@@ -539,7 +496,21 @@ def load_trained_sharp_model():
     return trained_sharp_model
 
 
-@app.post('/api/analyze-frame')
+def reconcile_sharp_class(primary: dict, secondary_label: str, secondary_confidence: float) -> None:
+    """Use model agreement for a subtype; strong disagreement keeps only the category."""
+    primary_label = normalize_dangerous_label(primary.get('label'))
+    secondary_label = normalize_dangerous_label(secondary_label)
+    weaker_confidence = min(float(primary.get('confidence', 0)), secondary_confidence * 100)
+    if primary_label == secondary_label:
+        if weaker_confidence >= CORROBORATED_SHARP_CLASS_CONFIDENCE * 100:
+            primary['corroborated'] = True
+    elif weaker_confidence >= MIN_SHARP_CLASS_CONFIDENCE * 100:
+        primary['label'] = 'sharp object'
+        primary['confidence'] = round(weaker_confidence, 1)
+        primary['labelConflict'] = True
+        primary['corroborated'] = weaker_confidence >= CORROBORATED_SHARP_CLASS_CONFIDENCE * 100
+
+
 def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticated_user)):
     model = load_weapon_model()
     people_model = load_person_model()
@@ -568,6 +539,7 @@ def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticate
             label = normalize_dangerous_label(label)
             if label not in SHARP_LABELS:
                 continue
+            label = reportable_object_label(label, confidence * 100)
             detections.append({'classId': class_id, 'label': label, 'isPerson': False, 'isObject': True, 'isSharp': True, 'isThreat': True, 'isHarmless': False, 'safetyClassification': 'threat', 'source': 'weapon_model', 'confidence': round(confidence * 100, 1), 'box': [round(float(coordinates[0]) / image_width * 100, 2), round(float(coordinates[1]) / image_height * 100, 2), round(float(coordinates[2] - coordinates[0]) / image_width * 100, 2), round(float(coordinates[3] - coordinates[1]) / image_height * 100, 2)]})
 
     trained_detector = load_trained_sharp_model()
@@ -582,8 +554,11 @@ def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticate
             label = normalize_dangerous_label(raw_label)
             if label not in SHARP_LABELS:
                 continue
+            label = reportable_object_label(label, confidence * 100)
             sharp_box = [round(float(coordinates[0]) / image_width * 100, 2), round(float(coordinates[1]) / image_height * 100, 2), round(float(coordinates[2] - coordinates[0]) / image_width * 100, 2), round(float(coordinates[3] - coordinates[1]) / image_height * 100, 2)]
-            if any(item.get('isSharp') and (box_iou(item['box'], sharp_box) >= 0.3 or box_overlap_smaller(item['box'], sharp_box) >= 0.8) for item in detections):
+            overlap = next((item for item in detections if item.get('isSharp') and (box_iou(item['box'], sharp_box) >= 0.3 or box_overlap_smaller(item['box'], sharp_box) >= 0.8)), None)
+            if overlap is not None:
+                reconcile_sharp_class(overlap, label, confidence)
                 continue
             detections.append({'classId': class_id, 'label': label, 'isPerson': False, 'isObject': True, 'isSharp': True, 'isThreat': True, 'isHarmless': False, 'safetyClassification': 'threat', 'source': 'trained_sharp_model', 'confidence': round(confidence * 100, 1), 'box': sharp_box})
 
@@ -599,13 +574,12 @@ def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticate
             label = normalize_dangerous_label(label)
             if label not in SHARP_LABELS:
                 continue
+            label = reportable_object_label(label, confidence * 100)
             sharp_box = [round(float(coordinates[0]) / image_width * 100, 2), round(float(coordinates[1]) / image_height * 100, 2), round(float(coordinates[2] - coordinates[0]) / image_width * 100, 2), round(float(coordinates[3] - coordinates[1]) / image_height * 100, 2)]
             # Suppress overlapping boxes from the trained and open-vocabulary models.
             overlap = next((item for item in detections if item.get('isSharp') and (box_iou(item['box'], sharp_box) >= 0.3 or box_overlap_smaller(item['box'], sharp_box) >= 0.8)), None)
             if overlap is not None:
-                # A concrete open-vocabulary match corroborates the dedicated
-                # model's box, allowing it to pass the stricter standalone floor.
-                overlap['corroborated'] = True
+                reconcile_sharp_class(overlap, label, confidence)
                 continue
             detections.append({'classId': class_id, 'label': label, 'isPerson': False, 'isObject': True, 'isSharp': True, 'isThreat': True, 'isHarmless': False, 'safetyClassification': 'threat', 'source': 'sharp_model', 'confidence': round(confidence * 100, 1), 'box': sharp_box})
 
@@ -621,7 +595,7 @@ def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticate
             label = people_model.names.get(class_id, f'class_{class_id}')
             normalized_label = normalize_dangerous_label(label)
             dangerous = normalized_label in SHARP_LABELS
-            detection = {'classId': class_id, 'label': normalized_label if dangerous else label, 'isPerson': class_id == 0, 'isObject': class_id != 0, 'isSharp': dangerous, 'isThreat': dangerous, 'isHarmless': class_id != 0 and not dangerous, 'safetyClassification': 'person' if class_id == 0 else 'threat' if dangerous else 'harmless', 'source': 'person_model', 'confidence': round(confidence * 100, 1), 'box': box_data}
+            detection = {'classId': class_id, 'label': reportable_object_label(normalized_label, confidence * 100) if dangerous else label, 'isPerson': class_id == 0, 'isObject': class_id != 0, 'isSharp': dangerous, 'isThreat': dangerous, 'isHarmless': class_id != 0 and not dangerous, 'safetyClassification': 'person' if class_id == 0 else 'threat' if dangerous else 'harmless', 'source': 'person_model', 'confidence': round(confidence * 100, 1), 'box': box_data}
             if class_id == 0:
                 person_detections.append(detection)
             elif dangerous:
@@ -637,16 +611,37 @@ def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticate
         # confirmation filters isolated low-confidence guesses.
         'trained_sharp_model': 0.30,
     }
+    for item in detections:
+        if item.get('isSharp') and float(item.get('confidence', 0)) >= KNIFE_DETECTION_CONFIDENCE:
+            item['label'] = 'knife'
     source_priority = {'trained_sharp_model': 0, 'sharp_model': 1, 'weapon_model': 2, 'person_model': 3}
+    label_specificity = {'knife': 0, 'scissors': 0, 'sword': 0, 'blade': 1, 'sharp object': 2}
     sharp_candidates = []
     for item in sorted(
         (item for item in detections if item.get('isSharp')),
-        key=lambda detection: (source_priority.get(detection.get('source'), 4), -detection['confidence']),
+        key=lambda detection: (
+            label_specificity.get(detection.get('label'), 0),
+            source_priority.get(detection.get('source'), 4),
+            -detection['confidence'],
+        ),
     ):
         confidence_floor = confidence_by_source.get(item.get('source'), OBJECT_DETECTION_CONFIDENCE) * 100
-        if item.get('source') == 'trained_sharp_model' and item.get('corroborated'):
-            confidence_floor = OBJECT_DETECTION_CONFIDENCE * 100
+        if item.get('label') in SHARP_OBJECT_CLASSES:
+            sharp_floor = (
+                0.45 if item.get('label') == 'scissors'
+                else CORROBORATED_SHARP_CLASS_CONFIDENCE if item.get('corroborated')
+                else MIN_SHARP_CLASS_CONFIDENCE
+            )
+            confidence_floor = max(confidence_floor, sharp_floor * 100)
         if item['confidence'] < confidence_floor:
+            continue
+        if item.get('label') in SHARP_OBJECT_CLASSES and item.get('label') != 'scissors' and not item.get('corroborated') and any(
+            harmless.get('confidence', 0) >= 35
+            and box_iou(item['box'], harmless.get('box', [0, 0, 0, 0])) >= 0.5
+            for harmless in harmless_detections
+        ):
+            # When the general detector strongly identifies the same box as a
+            # familiar object, keep that normal label unless sharp models agree.
             continue
         if any(
             box_iou(existing['box'], item['box']) >= 0.3
@@ -656,6 +651,11 @@ def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticate
             continue
         sharp_candidates.append(item)
     object_tracks = OBJECT_CONFIRMER.update(user['userId'], sharp_candidates)
+    for track in object_tracks:
+        if float(track.get('confidence', 0)) >= KNIFE_DETECTION_CONFIDENCE:
+            track['label'] = 'knife'
+            track['confirmed'] = True
+            track['confirmationFrames'] = max(track.get('confirmationFrames', 0), OBJECT_CONFIRMATION_FRAMES)
     tracks_by_box = {(track['label'], tuple(track['box'])): track for track in object_tracks}
     detections = [
         {
@@ -667,6 +667,7 @@ def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticate
     ]
     for track in object_tracks:
         track['personId'] = associate_person(track, person_detections)
+        track['objectCategory'] = 'sharp_object'
     sharp_detections = [item for item in object_tracks if item['confirmed']]
     # Candidate boxes are not detections yet. Keep them in objectCandidates
     # for transparency, but only draw/report sharp objects after confirmation.
@@ -783,7 +784,35 @@ def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticate
     agent_mesh[2]['payload']['posture_agent'] = 'Standing/Sitting Activity Agent'
     agent_mesh[1]['payload']['activity'] = activity
     agent_mesh[1]['payload']['confidence'] = round(activity_confidence / 100, 2)
-    agent_mesh[5]['payload']['rationale'] = 'Detection results were passed through all seven agents for threat scoring and explanation.'
+    evidence_labels = [item['label'] for item in sharp_detections]
+    if interpersonal_aggression:
+        live_rationale = (
+            f'{level} risk: rapid movement involving multiple people was detected, indicating possible physical altercation.'
+        )
+    elif evidence_labels:
+        live_rationale = (
+            f'{level} risk: confirmed {", ".join(dict.fromkeys(evidence_labels))} detection '
+            f'with {object_confidence:.1f}% model confidence.'
+        )
+    elif person_detections:
+        live_rationale = (
+            f'{level} risk: {len(person_detections)} person(s) and motion score '
+            f'{motion_score:.2f} were used for contextual risk assessment.'
+        )
+    else:
+        live_rationale = f'{level} risk: no confirmed dangerous object or high-risk motion was detected in this frame.'
+    agent_mesh[4]['payload']['context_summary'] = live_rationale
+    agent_mesh[4]['payload']['objectEvidence'] = [
+        {key: item.get(key) for key in ('label', 'confidence', 'box', 'personId', 'objectTrackId', 'confirmationFrames')}
+        for item in sharp_detections
+    ]
+    agent_mesh[5]['payload']['rationale'] = live_rationale
+    agent_mesh[5]['payload']['confidence'] = round(confidence / 100, 2)
+    agent_mesh[5]['payload']['reasoning'] = (
+        f'Motion={motion_score:.2f}; persons={len(person_detections)}; '
+        f'sharp_objects={len(sharp_detections)}; activity={activity}; '
+        f'aggression={str(interpersonal_aggression).lower()}.'
+    )
     multimodal_risk = build_multimodal_risk_report({
         'detections': scoring_detections,
         'sharpObjects': sharp_detections,
@@ -839,6 +868,32 @@ def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticate
         'reason': 'Possible physical altercation: rapid motion involving multiple people detected.' if interpersonal_aggression else f'{level} risk: confirmed {", ".join(item["label"] for item in sharp_detections)} detection.' if sharp_detections else 'No confirmed dangerous object detected in this frame.',
         'confidence': round(confidence / 100, 2),
         'source': 'live_camera',
+        'report': {
+            'threatEvent': {
+                'threatLevel': level,
+                'riskScore': confidence,
+                'threatType': threat_type,
+                'timestamp': timestamp,
+                'reason': 'Possible physical altercation: rapid motion involving multiple people detected.' if interpersonal_aggression else f'{level} risk: confirmed {", ".join(item["label"] for item in sharp_detections)} detection.' if sharp_detections else 'No confirmed dangerous object detected in this frame.',
+            },
+            'detections': all_detections,
+            'sharpObjects': sharp_detections,
+            'harmlessObjects': harmless_detections,
+            'personCount': len(person_detections),
+            'motion': {'score': round(motion_score, 2), 'movingPersons': payload.movingPersons, 'movingObjects': payload.movingObjects},
+            'activity': activity,
+            'activityConfidence': activity_confidence,
+            'pose': [
+                {key: pose_item.get(key) for key in ('personId', 'activity', 'confidence', 'keypointCount', 'source')}
+                for pose_item in pose_detections
+            ],
+            'riskRegions': risk_regions,
+            'multimodalRisk': multimodal_risk,
+            'temporalContext': temporal_context,
+            'anomalyRisk': anomaly_risk,
+            'facialExpression': facial_expression,
+            'nextActionPrediction': next_action,
+        },
     }
     alert = process_threat_event(threat_event, user, ACCOUNT_DB)
     return {
@@ -892,12 +947,6 @@ def analyze_frame(payload: CameraFrameRequest, user: dict = Depends(authenticate
     }
 
 
-def password_digest(password: str, salt: str | None = None):
-    salt = salt or secrets.token_hex(16)
-    digest = hashlib.pbkdf2_hmac('sha256', password.encode(), salt.encode(), 120000).hex()
-    return f'{salt}${digest}'
-
-
 def send_account_email(user_name: str, email: str):
     host = os.getenv('SMTP_HOST')
     port = int(os.getenv('SMTP_PORT', '587'))
@@ -926,7 +975,6 @@ def send_account_email(user_name: str, email: str):
         return False
 
 
-@app.post('/api/register')
 def register(payload: RegisterRequest):
     user_name = payload.userName.strip()
     email = payload.email.strip().lower()
@@ -953,12 +1001,10 @@ def register(payload: RegisterRequest):
     }
 
 
-@app.get('/api/dataset')
 def dataset():
     return dataset_overview()
 
 
-@app.post('/api/resend-confirmation')
 def resend_confirmation(user: dict = Depends(authenticated_user)):
     email_configured = all(os.getenv(key) for key in ('SMTP_HOST', 'SMTP_FROM', 'SMTP_USERNAME', 'SMTP_PASSWORD'))
     email_sent = send_account_email(user['userName'], user['email']) if email_configured else False
@@ -969,41 +1015,34 @@ def resend_confirmation(user: dict = Depends(authenticated_user)):
     }
 
 
-@app.get('/api/agents')
 def agents(threat: str = 'MEDIUM', action: str = 'perimeter scan'):
     # Agent status must stay responsive; dataset enumeration is reserved for /api/dataset.
     return {'agents': build_agent_mesh_from_module({}, threat_level=threat, action=action)}
 
 
-@app.post('/api/multimodal-risk')
 def multimodal_risk(payload: dict | None = None):
     context = payload or {}
     return {'ok': True, 'report': build_multimodal_risk_report(context)}
 
 
-@app.post('/api/temporal-context')
 def temporal_context(payload: dict | None = None):
     context = payload or {}
     return {'ok': True, 'report': build_temporal_context(context)}
 
 
-@app.post('/api/anomaly-risk')
 def anomaly_risk(payload: dict | None = None):
     context = payload or {}
     return {'ok': True, 'report': build_anomaly_risk_report(context)}
 
 
-@app.get('/api/research-mode')
 def research_mode():
     return {'ok': True, 'summary': build_research_summary()}
 
 
-@app.post('/api/train')
 def train():
     return train_model()
 
 
-@app.post('/api/login')
 def login(payload: LoginRequest):
     login_id = (payload.email or payload.userName or '').strip()
     if not login_id or len(payload.password) < 4:
@@ -1032,7 +1071,6 @@ def login(payload: LoginRequest):
     return {'ok': True, 'userId': account[0], 'userName': account[2], 'email': account[1], 'sessionToken': token, 'message': detection['summary']}
 
 
-@app.post('/api/forgot-password')
 def forgot_password(payload: ForgotPasswordRequest, background_tasks: BackgroundTasks):
     email = payload.email.strip().lower()
     generic_response = _password_reset_message()
@@ -1084,7 +1122,6 @@ def forgot_password(payload: ForgotPasswordRequest, background_tasks: Background
     return generic_response
 
 
-@app.post('/api/reset-password')
 def reset_password(payload: ResetPasswordRequest):
     token = payload.token.strip()
     new_password = payload.newPassword
@@ -1118,7 +1155,6 @@ def reset_password(payload: ResetPasswordRequest):
     return {'message': 'Password reset successfully.'}
 
 
-@app.post('/api/threat-alert')
 def threat_alert(payload: ThreatAlertRequest, user: dict = Depends(authenticated_user)):
     level = payload.level.upper()
     confidence = max(0.0, min(float(payload.confidence), 100.0))
@@ -1129,7 +1165,6 @@ def threat_alert(payload: ThreatAlertRequest, user: dict = Depends(authenticated
     return {'ok': True, **alert}
 
 
-@app.post('/api/test-threat-email')
 def test_threat_email(user: dict = Depends(authenticated_user)):
     try:
         result = send_test_threat_email()
@@ -1141,7 +1176,6 @@ def test_threat_email(user: dict = Depends(authenticated_user)):
     return result
 
 
-@app.post('/api/agent-feedback')
 def agent_feedback(payload: AgentFeedbackRequest):
     allowed = {'standing', 'sitting', 'walking', 'running', 'crawling', 'sleeping'}
     observed = payload.observedActivity.strip().lower()
@@ -1162,7 +1196,6 @@ def agent_feedback(payload: AgentFeedbackRequest):
     return {'ok': True, 'feedbackCount': count, 'message': 'Feedback stored for the next agent refinement cycle.'}
 
 
-@app.post('/api/predict')
 def predict(payload: PredictRequest):
     image_path = Path(payload.imagePath)
     if not image_path.exists():
@@ -1177,6 +1210,9 @@ def predict(payload: PredictRequest):
 
     message = f'{label} scene detected with {confidence}% confidence. Objects tracked: {", ".join(objects)}.'
     return {'label': label, 'confidence': confidence, 'objects': objects, 'message': message, 'probabilities': result['probabilities']}
+
+
+register_routes(app, globals())
 
 
 if __name__ == '__main__':

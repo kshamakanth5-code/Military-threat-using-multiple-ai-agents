@@ -1,0 +1,12 @@
+path: 'C:/Users/ksham/OneDrive/Desktop/major/dataset'
+train: images/train
+val: images/val
+test: images/test
+names:
+  0: knife
+  1: sword
+  2: handgun
+  3: automatic_rifle
+  4: shotgun
+  5: smg
+  6: sniper

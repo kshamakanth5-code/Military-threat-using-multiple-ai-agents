@@ -1,6 +1,6 @@
 # Agent Modules
 
-The frontend agent mesh is split into one module per agent:
+The frontend JavaScript agent mesh is split into one module per agent:
 
 - `detectionAgent.js`
 - `poseExtractionAgent.js`
@@ -10,3 +10,5 @@ The frontend agent mesh is split into one module per agent:
 - `explainabilityAgent.js`
 - `alertLearningAgent.js`
 - `index.js` composes and exports the complete mesh.
+
+The backend implementations are in `backend/agents/` and `backend/services/`. The backend exposes only the Python agent behavior present in the existing application; not every frontend agent definition has a separate Python module.

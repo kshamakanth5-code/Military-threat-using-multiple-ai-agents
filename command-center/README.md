@@ -1,28 +1,13 @@
-## Usage
+# ATAS alternate command center
 
-```bash
-$ npm install # or pnpm install or yarn install
+This is the alternate React/Vite interface. The existing screen lives in `src/pages/CommandCenterPage.jsx`; API URL configuration is in `src/services/api.js`. Its agent data is kept local in `src/agents.js`.
+
+From the repository root:
+
+```powershell
+npm --prefix command-center install
+npm --prefix command-center run dev
+npm --prefix command-center run build
 ```
 
-### Learn more on the [Solid Website](https://solidjs.com) and come chat with us on our [Discord](https://discord.com/invite/solidjs)
-
-## Available Scripts
-
-In the project directory, you can run:
-
-### `npm run dev`
-
-Runs the app in the development mode.<br>
-Open [http://localhost:5173](http://localhost:5173) to view it in the browser.
-
-### `npm run build`
-
-Builds the app for production to the `dist` folder.<br>
-It correctly bundles Solid in production mode and optimizes the build for the best performance.
-
-The build is minified and the filenames include the hashes.<br>
-Your app is ready to be deployed!
-
-## Deployment
-
-Learn more about deploying your application with the [documentations](https://vite.dev/guide/static-deploy.html)
+The app defaults to the FastAPI server at `http://localhost:8000`. Set `VITE_API_BASE_URL` in `command-center/.env.local` to override it. The primary frontend also defaults to port `4173`; run only one on that port at a time.
